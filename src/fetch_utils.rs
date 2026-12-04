@@ -50,16 +50,26 @@ pub fn extracted_text(url: &str, body: &str) -> (&'static str, String) {
             return ("defuddle", md);
         }
     }
-    match extractor::extract(
+    // Try Readability main-article isolation converted to structured Markdown.
+    if let Ok(product) = extractor::extract(
         &mut body.as_bytes(),
         &url.parse()
             .unwrap_or_else(|_| "https://example.com".parse().unwrap()),
     ) {
-        Ok(product) if product.text.len() > stripped.len() / 4 && product.text.len() >= 200 => {
-            ("readability", product.text)
+        let md = crate::fetch::markdown::to_markdown(&product.content);
+        if md.len() > stripped.len() / 4 && md.len() >= 200 {
+            return ("readability", md);
         }
-        _ => ("html_text", stripped),
+        if product.text.len() > stripped.len() / 4 && product.text.len() >= 200 {
+            return ("readability", product.text);
+        }
     }
+    // Built-in structured Markdown fallback (preserves headings, lists, and code blocks).
+    let md = crate::fetch::markdown::to_markdown(body);
+    if md.len() >= 80 && md.len() > stripped.len() / 5 {
+        return ("html_markdown", md);
+    }
+    ("html_text", stripped)
 }
 
 pub fn extract_redirect(html: &str) -> Option<String> {

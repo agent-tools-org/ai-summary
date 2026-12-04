@@ -4,8 +4,10 @@
 
 pub mod deep;
 mod gemini;
-pub use gemini::{search_gemini, summarize_evidence, GroundedAnswer};
+mod providers;
+pub use gemini::{search_gemini, summarize_evidence, summarize_general, GroundedAnswer};
 
+use crate::config::Config;
 use crate::types::{error_detail, SearchResult};
 use reqwest::blocking::Client;
 use scraper::{Html, Selector};
@@ -52,21 +54,73 @@ pub fn search_web(
     client: &Client,
     query: &str,
     num: usize,
-    brave_key: &str,
+    cfg: &Config,
 ) -> Result<Vec<SearchResult>, String> {
-    let ddg_reason = match search_ddg(client, query, num) {
-        Ok(results) if !results.is_empty() => return Ok(results),
-        Ok(_) => "returned no results".to_string(),
-        Err(reason) => reason,
-    };
-    if brave_key.is_empty() {
-        return Err(format!(
-            "DDG failed: {ddg_reason}; Brave Search is not configured"
-        ));
+    let mut failures = Vec::new();
+    let has_api = !cfg.tavily_api_key.is_empty()
+        || !cfg.exa_api_key.is_empty()
+        || !cfg.brave_api_key.is_empty()
+        || !cfg.searxng_url.is_empty();
+
+    if !cfg.tavily_api_key.is_empty() {
+        match providers::search_tavily(query, num, &cfg.tavily_api_key) {
+            Ok(results) => return Ok(results),
+            Err(reason) => {
+                eprintln!("[ai-summary] Tavily unavailable ({reason}), trying fallback...");
+                failures.push(format!("Tavily failed: {reason}"));
+            }
+        }
     }
-    eprintln!("[ai-summary] DDG unavailable ({ddg_reason}), trying Brave Search...");
-    search_brave(query, num, brave_key)
-        .map_err(|reason| format!("DDG failed: {ddg_reason}; Brave failed: {reason}"))
+    if !cfg.exa_api_key.is_empty() {
+        match providers::search_exa(query, num, &cfg.exa_api_key) {
+            Ok(results) => return Ok(results),
+            Err(reason) => {
+                eprintln!("[ai-summary] Exa unavailable ({reason}), trying fallback...");
+                failures.push(format!("Exa failed: {reason}"));
+            }
+        }
+    }
+    if !cfg.brave_api_key.is_empty() {
+        match search_brave(query, num, &cfg.brave_api_key) {
+            Ok(results) => return Ok(results),
+            Err(reason) => {
+                eprintln!("[ai-summary] Brave unavailable ({reason}), trying fallback...");
+                failures.push(format!("Brave failed: {reason}"));
+            }
+        }
+    }
+    if !cfg.searxng_url.is_empty() {
+        match providers::search_searxng(&cfg.searxng_url, query, num) {
+            Ok(results) => return Ok(results),
+            Err(reason) => {
+                eprintln!("[ai-summary] SearXNG unavailable ({reason}), trying fallback...");
+                failures.push(format!("SearXNG failed: {reason}"));
+            }
+        }
+    }
+
+    match search_ddg(client, query, num) {
+        Ok(results) if !results.is_empty() => Ok(results),
+        Ok(_) => {
+            failures.push("DDG failed: returned no results".into());
+            Err(search_failure_message(&failures, has_api))
+        }
+        Err(reason) => {
+            failures.push(format!("DDG failed: {reason}"));
+            Err(search_failure_message(&failures, has_api))
+        }
+    }
+}
+
+fn search_failure_message(failures: &[String], has_api: bool) -> String {
+    if has_api {
+        failures.join("; ")
+    } else {
+        format!(
+            "{}; no search API configured (run `ai-summary setup --brave-key ...`, `--tavily-key`, `--exa-key`, `--gemini-key`, or `--searxng-url`)",
+            failures.join("; ")
+        )
+    }
 }
 
 fn search_ddg(client: &Client, query: &str, num: usize) -> Result<Vec<SearchResult>, String> {

@@ -16,6 +16,9 @@ pub fn use_sse(cli: &Cli) -> bool {
 pub fn require_summary(result: Result<Summary, SummaryError>) -> Summary {
     result.unwrap_or_else(|error| {
         eprintln!("[ai-summary] Summary failed: {error}");
+        eprintln!(
+            "[ai-summary] Hint: use --fast for instant no-LLM extraction, --raw for raw text, or run `ai-summary doctor` / `ai-summary setup`."
+        );
         std::process::exit(2);
     })
 }

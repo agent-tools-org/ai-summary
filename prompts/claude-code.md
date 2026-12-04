@@ -5,11 +5,12 @@
 ## When to Use
 
 - **Any web search**: use `ai-summary "<query>"` instead of WebSearch
-- **Fetching URLs**: use `ai-summary fetch <url> -p "<question>"` instead of WebFetch
+- **Fetching URLs**: use `ai-summary <url> -p "<question>"` (or `ai-summary fetch <url> -p "<question>"`) instead of WebFetch
+- **Fast / zero-LLM focused extraction** (best for docs & code snippets where exact syntax matters): add `--fast`
 - **Multiple URLs**: use `ai-summary fetch <url1> <url2> -p "<question>"`
 - **GitHub code search**: use `ai-summary github "<query>"` to find code on GitHub
 - **GitHub file reading**: use `ai-summary github owner/repo path/to/file` to read files from repos
-- **Deep research**: add `--deep` flag for more pages (5 instead of 3)
+- **Deep research**: add `--deep` flag for multi-angle search and cross-checked citations
 
 ## Commands
 
@@ -17,8 +18,11 @@
 # Search the web (replaces WebSearch)
 ai-summary "firecrawl api pricing and rate limits"
 
-# Fetch + summarize a URL (replaces WebFetch)
-ai-summary fetch https://docs.example.com/api -p "what are the key endpoints"
+# Fetch + summarize a URL (replaces WebFetch — bare URLs auto-route to fetch)
+ai-summary https://docs.example.com/api -p "what are the key endpoints"
+
+# Instant zero-LLM focused extraction (sub-second, preserves exact code & API names)
+ai-summary --fast https://docs.example.com/api -p "retry backoff headers"
 
 # Fetch multiple URLs
 ai-summary fetch https://url1.com https://url2.com -p "compare these"

@@ -2,7 +2,12 @@
 //! Raw output bypasses the summary and cache layers.
 
 use super::{output, summary};
-use crate::{cache, config::Config, fetch::fetch_pages_parallel, fetch::FetchBatch, Cli};
+use crate::{
+    cache,
+    config::Config,
+    fetch::{fetch_pages, FetchBatch, FetchOptions},
+    Cli,
+};
 use reqwest::blocking::Client;
 use serde_json::json;
 use std::time::Instant;
@@ -11,11 +16,22 @@ pub fn run_fetch(cli: &Cli, cfg: &Config, client: &Client, urls: &[String], prom
     let started = Instant::now();
     let (use_cf, use_browser) = super::renderers(cli, cfg);
     eprintln!("Fetching {} URLs...", urls.len());
-    let batch = fetch_pages_parallel(client, cfg, urls, urls.len(), use_cf, use_browser);
+    let batch = fetch_pages(
+        client,
+        cfg,
+        urls,
+        FetchOptions {
+            max_pages: urls.len(),
+            use_cf,
+            use_browser,
+            focus: prompt,
+            allow_browser_fallback: !cli.fast,
+        },
+    );
     let pages = &batch.pages;
     if pages.is_empty() {
         if output::structured(cli) {
-            emit_raw(cli, urls, &batch);
+            emit_raw(cli, cfg, urls, &batch);
         }
         eprintln!("Could not fetch any pages.");
         std::process::exit(2);
@@ -24,7 +40,7 @@ pub fn run_fetch(cli: &Cli, cfg: &Config, client: &Client, urls: &[String], prom
         eprintln!("Fetch failed for {}: {}", failure.url, failure.reason);
     }
     if cli.raw {
-        return emit_raw(cli, urls, &batch);
+        return emit_raw(cli, cfg, urls, &batch);
     }
     let timestamp = cache::current_timestamp();
     let mut content = String::new();
@@ -38,7 +54,7 @@ pub fn run_fetch(cli: &Cli, cfg: &Config, client: &Client, urls: &[String], prom
     }
     let prompt = prompt.unwrap_or("Summarize the following content");
     let raw_bytes = pages.iter().map(|page| page.text.len() as u64).sum();
-    let (result, cached) = summary::summarize(cli, cfg, "fetch", prompt, &content, urls.len() == 1);
+    let (result, cached) = summary::summarize(cli, cfg, "fetch", prompt, &content, true);
     let (tokens, duration) = summary::record(
         &result,
         prompt,
@@ -60,7 +76,7 @@ pub fn run_fetch(cli: &Cli, cfg: &Config, client: &Client, urls: &[String], prom
     output::emit(cli, &result, raw_bytes, fields);
 }
 
-fn emit_raw(cli: &Cli, urls: &[String], batch: &FetchBatch) {
+fn emit_raw(cli: &Cli, cfg: &Config, urls: &[String], batch: &FetchBatch) {
     let pages = &batch.pages;
     if output::structured(cli) {
         output::emit_json(json!({
@@ -69,8 +85,9 @@ fn emit_raw(cli: &Cli, urls: &[String], batch: &FetchBatch) {
         }));
         return;
     }
+    let display_limit = cfg.max_page_chars.max(3000);
     for (index, page) in pages.iter().enumerate() {
-        let text: String = page.text.chars().take(3000).collect();
+        let text: String = page.text.chars().take(display_limit).collect();
         println!("\n### [{}] {}\n{}", index + 1, page.url, text);
     }
 }

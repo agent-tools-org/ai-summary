@@ -6,6 +6,45 @@ use std::{fs, io, path::Path};
 
 const TEMPLATE: &str = include_str!("default.toml");
 
+#[derive(Default)]
+pub struct SetupOptions<'a> {
+    pub openrouter_key: Option<&'a str>,
+    pub clear_openrouter: bool,
+    pub gemini_key: Option<&'a str>,
+    pub gemini_model: Option<&'a str>,
+    pub brave_key: Option<&'a str>,
+    pub tavily_key: Option<&'a str>,
+    pub exa_key: Option<&'a str>,
+    pub searxng_url: Option<&'a str>,
+    pub opencode_model: Option<&'a str>,
+    pub nvidia_model: Option<&'a str>,
+    pub api_url: Option<&'a str>,
+    pub api_key: Option<&'a str>,
+    pub model: Option<&'a str>,
+}
+
+impl SetupOptions<'_> {
+    fn updates(&self) -> Vec<(&'static str, &str)> {
+        [
+            ("openrouter_api_key", self.openrouter_key),
+            ("gemini_api_key", self.gemini_key),
+            ("gemini_model", self.gemini_model),
+            ("brave_api_key", self.brave_key),
+            ("tavily_api_key", self.tavily_key),
+            ("exa_api_key", self.exa_key),
+            ("searxng_url", self.searxng_url),
+            ("opencode_model", self.opencode_model),
+            ("nvidia_model", self.nvidia_model),
+            ("api_url", self.api_url),
+            ("api_key", self.api_key),
+            ("model", self.model),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| value.map(|value| (key, value)))
+        .collect()
+    }
+}
+
 pub fn print_config() -> Result<(), String> {
     let path = config_path();
     if !path.exists() {
@@ -15,6 +54,8 @@ pub fn print_config() -> Result<(), String> {
     for field in [
         &mut cfg.api_key,
         &mut cfg.brave_api_key,
+        &mut cfg.tavily_api_key,
+        &mut cfg.exa_api_key,
         &mut cfg.gemini_api_key,
         &mut cfg.cf_api_token,
         &mut cfg.jina_api_key,
@@ -38,17 +79,30 @@ pub fn print_config() -> Result<(), String> {
     Ok(())
 }
 
-pub fn run_setup(key: Option<&str>) -> Result<(), String> {
-    if let Some(key) = key {
-        save_openrouter_key(key)?;
-        println!("OpenRouter API key saved to {}", config_path().display());
+pub fn run_setup(options: SetupOptions<'_>) -> Result<(), String> {
+    let updates = options.updates();
+    if !updates.is_empty() || options.clear_openrouter {
+        save_updates(&updates, options.clear_openrouter)?;
+        let mut names: Vec<&str> = updates.iter().map(|(key, _)| *key).collect();
+        if options.clear_openrouter {
+            names.push("openrouter_api_key (cleared)");
+        }
+        println!("Saved {} to {}", names.join(", "), config_path().display());
         return Ok(());
     }
     let cfg = load_config()?;
-    let configured = !cfg.openrouter_api_key.is_empty()
-        || std::env::var("OPENROUTER_API_KEY").is_ok_and(|value| !value.is_empty());
+    let has = |value: &str, env_var: &str| {
+        !value.is_empty() || std::env::var(env_var).is_ok_and(|item| !item.is_empty())
+    };
+    let status = |configured: bool| {
+        if configured {
+            "configured"
+        } else {
+            "not configured"
+        }
+    };
     println!("ai-summary setup\n\nLLM backend priority:");
-    if configured {
+    if has(&cfg.openrouter_api_key, "OPENROUTER_API_KEY") {
         println!(
             "  1. OpenRouter API ({}) — configured",
             cfg.openrouter_model
@@ -56,19 +110,51 @@ pub fn run_setup(key: Option<&str>) -> Result<(), String> {
     } else {
         println!("  1. OpenRouter API (direct) — not configured");
     }
+    println!(
+        "  2. Gemini API ({}) — {}",
+        cfg.gemini_model,
+        status(has(&cfg.gemini_api_key, "GEMINI_API_KEY"))
+    );
+    println!(
+        "  3. Env APIs — OpenAI: {}, Groq: {}, DeepSeek: {}, NVIDIA: {} ({})",
+        status(has("", "OPENAI_API_KEY")),
+        status(has("", "GROQ_API_KEY")),
+        status(has("", "DEEPSEEK_API_KEY")),
+        status(has("", "NVIDIA_API_KEY")),
+        cfg.nvidia_model,
+    );
     let opencode = if crate::llm::has_opencode() {
         "installed"
     } else {
         "not found"
     };
-    println!("  2. opencode CLI (subprocess) — {opencode}\n  3. Custom HTTP API");
-    println!("\nConfig: {}", config_path().display());
+    println!("  4. opencode CLI ({}) — {opencode}", cfg.opencode_model);
+    println!("  5. Custom/local HTTP API ({})", cfg.api_url);
+    println!("\nSearch providers:");
+    println!(
+        "  Gemini Grounding: {} | Tavily: {} | Exa: {} | Brave: {} | SearXNG: {}",
+        status(has(&cfg.gemini_api_key, "GEMINI_API_KEY")),
+        status(has(&cfg.tavily_api_key, "TAVILY_API_KEY")),
+        status(has(&cfg.exa_api_key, "EXA_API_KEY")),
+        status(has(&cfg.brave_api_key, "BRAVE_API_KEY")),
+        status(has(&cfg.searxng_url, "SEARXNG_URL")),
+    );
+    println!("\nQuick setup examples:");
+    println!("  ai-summary setup --gemini-key YOUR_KEY");
+    println!("  ai-summary setup --openrouter-key YOUR_KEY");
+    println!(
+        "  ai-summary setup --brave-key YOUR_KEY   # or --tavily-key / --exa-key / --searxng-url"
+    );
+    println!("\nNo LLM? Use `ai-summary --fast <query|url>` for instant zero-LLM extraction.");
+    println!("Config: {}", config_path().display());
     Ok(())
 }
 
-fn save_openrouter_key(key: &str) -> Result<(), String> {
-    if key.trim().is_empty() {
-        return Err("OpenRouter API key is empty".into());
+fn save_updates(updates: &[(&str, &str)], clear_openrouter: bool) -> Result<(), String> {
+    for (name, value) in updates {
+        if value.trim().is_empty() {
+            return Err(format!("{name} is empty"));
+        }
     }
     let path = config_path();
     let source = match fs::read_to_string(&path) {
@@ -78,7 +164,12 @@ fn save_openrouter_key(key: &str) -> Result<(), String> {
     };
     let mut table: toml::Table =
         toml::from_str(&source).map_err(|_| "invalid TOML configuration")?;
-    table.insert("openrouter_api_key".into(), key.into());
+    if clear_openrouter {
+        table.insert("openrouter_api_key".into(), "".into());
+    }
+    for (name, value) in updates {
+        table.insert((*name).into(), value.trim().into());
+    }
     let text = toml::to_string_pretty(&table).map_err(|_| "cannot serialize configuration")?;
     toml::from_str::<super::Config>(&text).map_err(|_| "invalid configuration values")?;
     save_config(&path, &text).map_err(write_error)

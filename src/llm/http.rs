@@ -18,12 +18,8 @@ pub(super) struct HttpSummaryRequest<'a> {
     pub timeout: std::time::Duration,
 }
 
-pub(super) fn summarize_http(
-    client: &Client,
-    input: HttpSummaryRequest<'_>,
-) -> Result<Summary, String> {
-    let url = endpoint(input.url)?;
-    let payload = serde_json::json!({
+fn build_payload(input: &HttpSummaryRequest<'_>, url: &Url) -> serde_json::Value {
+    let mut payload = serde_json::json!({
         "model": input.model,
         "messages": [
             {"role": "system", "content": system_prompt()},
@@ -31,9 +27,23 @@ pub(super) fn summarize_http(
         ],
         "max_tokens": input.max_tokens,
         "temperature": 0.3,
-        "chat_template_kwargs": {"enable_thinking": false},
         "stream": input.streaming
     });
+    if input.provider == Provider::Nvidia
+        || (input.provider == Provider::Http
+            && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
+    {
+        payload["chat_template_kwargs"] = serde_json::json!({"enable_thinking": false});
+    }
+    payload
+}
+
+pub(super) fn summarize_http(
+    client: &Client,
+    input: HttpSummaryRequest<'_>,
+) -> Result<Summary, String> {
+    let url = endpoint(input.url)?;
+    let payload = build_payload(&input, &url);
     let mut request = client.post(url).json(&payload);
     if !input.key.is_empty() {
         request = request.bearer_auth(input.key);
@@ -60,7 +70,7 @@ pub(super) fn summarize_http(
     let text = response
         .choices
         .first()
-        .map(|choice| choice.message.content.as_str())
+        .and_then(|choice| choice.message.content.as_deref())
         .unwrap_or_default();
     Summary::new(text, response.usage, input.provider, input.model)
 }
@@ -123,5 +133,40 @@ mod tests {
         let detail = error_detail(&body, "secret-key");
         assert!(detail.len() <= 240);
         assert!(!detail.contains("secret-key"));
+    }
+
+    #[test]
+    fn only_sends_chat_template_kwargs_to_loopback_http() {
+        let local_req = HttpSummaryRequest {
+            provider: Provider::Http,
+            url: "http://127.0.0.1:8000",
+            key: "",
+            model: "local",
+            max_tokens: 512,
+            prompt: "q",
+            content: "c",
+            streaming: false,
+            timeout: std::time::Duration::from_secs(5),
+        };
+        let local_url = endpoint(local_req.url).unwrap();
+        assert!(build_payload(&local_req, &local_url)
+            .get("chat_template_kwargs")
+            .is_some());
+
+        let hosted_req = HttpSummaryRequest {
+            provider: Provider::Groq,
+            url: "https://api.groq.com/openai",
+            key: "k",
+            model: "llama",
+            max_tokens: 512,
+            prompt: "q",
+            content: "c",
+            streaming: false,
+            timeout: std::time::Duration::from_secs(5),
+        };
+        let hosted_url = endpoint(hosted_req.url).unwrap();
+        assert!(build_payload(&hosted_req, &hosted_url)
+            .get("chat_template_kwargs")
+            .is_none());
     }
 }

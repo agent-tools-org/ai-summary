@@ -76,3 +76,36 @@ fn a_missing_primary_query_recovers_with_grounding_when_enabled() {
         "https://primary.example/spec"
     );
 }
+
+#[test]
+fn configured_api_provider_handles_all_angles_without_hitting_ddg() {
+    let discovery = research_with_provider("retry policy", Some("tavily"), false, |provider, _| {
+        assert_eq!(provider, "tavily");
+        Ok(vec![
+            hit("https://rfc.example/1"),
+            hit("https://docs.example/2"),
+            hit("https://blog.example/3"),
+        ])
+    });
+    assert_eq!(discovery.lookups.len(), 3);
+    assert!(discovery.lookups.iter().all(|l| l.provider == "tavily"));
+}
+
+#[test]
+fn ddg_human_verification_short_circuits_and_falls_back_to_grounding() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let ddg_calls = AtomicUsize::new(0);
+    let discovery = research_with_provider("retry policy", None, true, |provider, _| {
+        if provider == "ddg" {
+            ddg_calls.fetch_add(1, Ordering::SeqCst);
+            Err("DuckDuckGo requested a human verification".into())
+        } else {
+            assert_eq!(provider, "gemini_google");
+            Ok(vec![hit("https://primary.example/rfc")])
+        }
+    });
+    assert_eq!(ddg_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(discovery.lookups.len(), 2);
+    assert_eq!(discovery.lookups[1].provider, "gemini_google");
+    assert_eq!(discovery.sources.len(), 1);
+}

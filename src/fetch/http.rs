@@ -80,6 +80,10 @@ fn download(client: &Client, target: &Url) -> Result<Response, String> {
     client
         .get(target.clone())
         .header("User-Agent", UA)
+        .header(
+            "Accept",
+            "text/markdown, text/html;q=0.9, application/xhtml+xml;q=0.8, application/json;q=0.7, text/plain;q=0.6, */*;q=0.5",
+        )
         .timeout(Duration::from_secs(8))
         .send()
         .map_err(connection_error)
@@ -107,7 +111,9 @@ fn assemble_text(
     if effective.fragment().is_none() {
         effective.set_fragment(fragment.as_deref());
     }
-    let (kind, text) = if html {
+    let (kind, text) = if media.contains("markdown") {
+        ("markdown", body.trim().to_owned())
+    } else if html {
         if let Some(anchor) = effective.fragment().filter(|anchor| !anchor.is_empty()) {
             if let Some(text) = super::section::extract(body, anchor) {
                 ("html_section", text)
@@ -135,14 +141,13 @@ fn focused_page(
     text: String,
     (max_chars, focus): (usize, Option<&str>),
 ) -> Result<FetchedPage, String> {
-    let offset = focus.map_or(0, |query| super::passage::start(&text, query, max_chars));
-    let text = if offset == 0 {
-        text
+    let (text, focused_truncated) = if let Some(query) = focus {
+        super::passage::extract_focused(&text, query, max_chars)
     } else {
-        text[offset..].to_owned()
+        (text, false)
     };
     let mut page = page(requested, effective.as_str(), kind, media, text, max_chars)?;
-    page.truncated |= offset > 0;
+    page.truncated |= focused_truncated;
     Ok(page)
 }
 
@@ -163,11 +168,31 @@ fn read_text_body(response: Response) -> Result<(Vec<u8>, bool), String> {
 }
 
 pub(super) fn is_text_response(media: &str, url: &str) -> bool {
+    let lower_url = url.to_ascii_lowercase();
     media.is_empty()
         || media.starts_with("text/")
         || media.contains("application/xhtml+xml")
-        || url.ends_with(".html")
-        || url.ends_with(".txt")
+        || media.contains("application/json")
+        || media.contains("application/ld+json")
+        || media.contains("application/xml")
+        || media.contains("application/rss+xml")
+        || media.contains("application/atom+xml")
+        || media.contains("application/yaml")
+        || media.contains("application/x-yaml")
+        || [
+            ".html",
+            ".htm",
+            ".txt",
+            ".md",
+            ".markdown",
+            ".json",
+            ".xml",
+            ".yaml",
+            ".yml",
+            ".toml",
+        ]
+        .iter()
+        .any(|ext| lower_url.ends_with(ext))
 }
 
 pub(super) fn cloudflare(cfg: &Config, url: &str, max_chars: usize) -> Result<FetchedPage, String> {

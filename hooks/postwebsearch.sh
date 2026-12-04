@@ -1,6 +1,6 @@
 #!/bin/bash
-# Advise Claude Code to use ai-summary on the first WebSearch call in a session.
-# Leave later calls and requests without a session identifier to Claude Code.
+# Lightweight non-blocking PostToolUse guidance for WebSearch (once per session).
+# Never blocks or adds an extra agent turn; suggests `ai-summary` via Bash.
 
 command -v jq >/dev/null 2>&1 && command -v ai-summary >/dev/null 2>&1 || exit 0
 input=$(cat)
@@ -14,7 +14,6 @@ mkdir -p "$state" || exit 0
 (set -C; : > "$state/$session.websearch") 2>/dev/null || exit 0
 
 jq -n '{hookSpecificOutput: {
-  hookEventName: "PreToolUse",
-  permissionDecision: "deny",
-  permissionDecisionReason: "Use ai-summary search with the original query. The original WebSearch remains available on retry."
+  hookEventName: "PostToolUse",
+  additionalContext: "Tip: Use `ai-summary \"<query>\"` (or `ai-summary --fast \"<query>\"` for zero-LLM extraction) via Bash to search and extract focused results in one step."
 }}'

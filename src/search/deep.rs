@@ -1,7 +1,7 @@
 //! Run a bounded set of complementary search queries and diversify results.
 //! Tracks which lookup discovered each source and preserves provider failures.
 
-use super::{search_brave, search_ddg, search_gemini};
+use super::{providers, search_brave, search_ddg, search_gemini};
 use crate::config::Config;
 use crate::types::SearchResult;
 use reqwest::{blocking::Client, Url};
@@ -32,16 +32,34 @@ pub struct Discovery {
 }
 
 pub fn discover(client: &Client, question: &str, cfg: &Config, allow_grounding: bool) -> Discovery {
-    research(
+    let api_provider = primary_api_provider(cfg);
+    research_with_provider(
         question,
-        !cfg.brave_api_key.is_empty(),
+        api_provider,
         allow_grounding && !cfg.gemini_api_key.is_empty(),
         |provider, query| match provider {
+            "tavily" => providers::search_tavily(query, PER_QUERY, &cfg.tavily_api_key),
+            "exa" => providers::search_exa(query, PER_QUERY, &cfg.exa_api_key),
             "brave" => search_brave(query, PER_QUERY, &cfg.brave_api_key),
+            "searxng" => providers::search_searxng(&cfg.searxng_url, query, PER_QUERY),
             "gemini_google" => grounded_sources(cfg, query),
             _ => search_ddg(client, query, PER_QUERY),
         },
     )
+}
+
+fn primary_api_provider(cfg: &Config) -> Option<&'static str> {
+    if !cfg.tavily_api_key.is_empty() {
+        Some("tavily")
+    } else if !cfg.exa_api_key.is_empty() {
+        Some("exa")
+    } else if !cfg.brave_api_key.is_empty() {
+        Some("brave")
+    } else if !cfg.searxng_url.is_empty() {
+        Some("searxng")
+    } else {
+        None
+    }
 }
 
 fn grounded_sources(cfg: &Config, query: &str) -> Result<Vec<SearchResult>, String> {
@@ -57,6 +75,7 @@ fn grounded_sources(cfg: &Config, query: &str) -> Result<Vec<SearchResult>, Stri
         .collect())
 }
 
+#[cfg(test)]
 fn research<F>(question: &str, has_brave: bool, has_grounding: bool, search: F) -> Discovery
 where
     F: Fn(&str, &str) -> Result<Vec<SearchResult>, String> + Sync,
@@ -78,7 +97,61 @@ where
             .map(|handle| handle.join().expect("search worker"))
             .collect::<Vec<_>>()
     });
-    if let Some((provider, query)) = follow_up(question, &batches, has_brave, has_grounding) {
+    if let Some((provider, query)) = follow_up(
+        question,
+        &batches,
+        has_brave.then_some("brave"),
+        has_grounding,
+    ) {
+        batches.push(execute(provider, query, &search));
+    }
+    combine(batches)
+}
+
+fn research_with_provider<F>(
+    question: &str,
+    api_provider: Option<&'static str>,
+    has_grounding: bool,
+    search: F,
+) -> Discovery
+where
+    F: Fn(&str, &str) -> Result<Vec<SearchResult>, String> + Sync,
+{
+    let queries = plan(question);
+    let mut batches = if let Some(provider) = api_provider {
+        // Configured API providers handle parallel multi-angle queries cleanly without CAPTCHAs.
+        let jobs: Vec<_> = queries.into_iter().map(|query| (provider, query)).collect();
+        std::thread::scope(|scope| {
+            let runs: Vec<_> = jobs
+                .into_iter()
+                .map(|(provider, query)| {
+                    let search = &search;
+                    scope.spawn(move || execute(provider, query, search))
+                })
+                .collect();
+            runs.into_iter()
+                .map(|handle| handle.join().expect("search worker"))
+                .collect::<Vec<_>>()
+        })
+    } else {
+        // DDG HTML scraping trips anti-bot human verification under parallel bursts.
+        // Run sequentially and short-circuit immediately if DDG challenges us.
+        let mut results = Vec::with_capacity(queries.len());
+        for query in queries {
+            let batch = execute("ddg", query, &search);
+            let challenged = batch
+                .0
+                .error
+                .as_deref()
+                .is_some_and(|err| err.contains("human verification"));
+            results.push(batch);
+            if challenged {
+                break;
+            }
+        }
+        results
+    };
+    if let Some((provider, query)) = follow_up(question, &batches, api_provider, has_grounding) {
         batches.push(execute(provider, query, &search));
     }
     combine(batches)
@@ -87,7 +160,7 @@ where
 fn follow_up(
     question: &str,
     batches: &[(Lookup, Vec<SearchResult>)],
-    has_brave: bool,
+    api_provider: Option<&'static str>,
     has_grounding: bool,
 ) -> Option<(&'static str, String)> {
     let mut hosts = batches
@@ -101,7 +174,7 @@ fn follow_up(
         .chain(hosts)
         .collect::<HashSet<_>>()
         .len();
-    let needs_primary = batches[1].1.is_empty();
+    let needs_primary = batches.get(1).is_none_or(|(_, hits)| hits.is_empty());
     if !needs_primary && distinct >= DISTINCT_TARGET {
         return None;
     }
@@ -112,12 +185,22 @@ fn follow_up(
         );
         return Some(("gemini_google", query));
     }
+    let ddg_challenged = api_provider.is_none()
+        && batches.iter().any(|(lookup, _)| {
+            lookup
+                .error
+                .as_deref()
+                .is_some_and(|err| err.contains("human verification"))
+        });
+    if ddg_challenged {
+        return None;
+    }
     let keywords = keywords(question);
     let query = match first_host {
         Some(host) if distinct < DISTINCT_TARGET => format!("{keywords} -site:{host}"),
         _ => keywords,
     };
-    let provider = if has_brave { "brave" } else { "ddg" };
+    let provider = api_provider.unwrap_or("ddg");
     let already_ran = batches
         .iter()
         .any(|(lookup, _)| lookup.query == query && lookup.provider == provider);

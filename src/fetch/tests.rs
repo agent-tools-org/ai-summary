@@ -30,3 +30,23 @@ fn binary_content_type_is_rejected_for_text_fallback() {
         "https://example.com/image.png"
     ));
 }
+
+#[test]
+fn json_markdown_and_xml_responses_are_allowed() {
+    assert!(is_text_response(
+        "text/markdown; charset=utf-8",
+        "https://example.com/docs"
+    ));
+    assert!(is_text_response(
+        "application/json",
+        "https://api.example.com/v1/spec"
+    ));
+    assert!(is_text_response(
+        "application/rss+xml",
+        "https://example.com/feed"
+    ));
+    assert!(is_text_response(
+        "application/octet-stream",
+        "https://example.com/llms.md"
+    ));
+}

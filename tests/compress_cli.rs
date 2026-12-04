@@ -18,6 +18,8 @@ fn compress_strips_html_from_stdin() {
         .write_stdin(input)
         .assert()
         .success()
-        .stdout(predicate::str::contains("Important release notes stay visible"))
+        .stdout(predicate::str::contains(
+            "Important release notes stay visible",
+        ))
         .stdout(predicate::str::contains("<html>").not());
 }

@@ -31,7 +31,7 @@ use std::io::Read;
 use crate::bench::run_bench;
 use crate::commands::{run_fetch, run_github, run_repo, run_search, run_summarize};
 use crate::compress::run_compress;
-use crate::config::{print_config, resolve_config, run_setup};
+use crate::config::{print_config, resolve_config, run_setup, SetupOptions};
 use crate::crawl::run_crawl;
 use crate::init::run_init;
 use crate::stats::{print_stats, print_stats_json};
@@ -58,14 +58,41 @@ fn main() {
         Commands::Init {
             uninstall,
             with_repomix,
-        } => run_init(*uninstall, *with_repomix),
-        Commands::Setup { openrouter_key } => {
-            configuration_or_exit(run_setup(openrouter_key.as_deref()))
-        }
+            fast_intercept,
+        } => run_init(*uninstall, *with_repomix, *fast_intercept),
+        Commands::Setup {
+            openrouter_key,
+            clear_openrouter,
+            gemini_key,
+            gemini_model,
+            brave_key,
+            tavily_key,
+            exa_key,
+            searxng_url,
+            opencode_model,
+            nvidia_model,
+            set_api_url,
+            set_api_key,
+            set_model,
+        } => configuration_or_exit(run_setup(SetupOptions {
+            openrouter_key: openrouter_key.as_deref(),
+            clear_openrouter: *clear_openrouter,
+            gemini_key: gemini_key.as_deref(),
+            gemini_model: gemini_model.as_deref(),
+            brave_key: brave_key.as_deref(),
+            tavily_key: tavily_key.as_deref(),
+            exa_key: exa_key.as_deref(),
+            searxng_url: searxng_url.as_deref(),
+            opencode_model: opencode_model.as_deref(),
+            nvidia_model: nvidia_model.as_deref(),
+            api_url: set_api_url.as_deref(),
+            api_key: set_api_key.as_deref(),
+            model: set_model.as_deref(),
+        })),
         Commands::Wrap { command } => run_wrap(command),
         Commands::Compress { max_chars, source } => run_compress(*max_chars, source.as_deref()),
         Commands::Summarize { prompt } => {
-            let cfg = if cli.raw {
+            let cfg = if cli.raw || cli.fast {
                 Config::default()
             } else {
                 configuration_or_exit(resolve_config(&cli))
@@ -90,9 +117,17 @@ fn run_acquisition(cli: &Cli, cfg: &Config) {
             }
             run_search(cli, cfg, &client, &query);
         }
-        Commands::Fetch { urls, prompt } => {
+        Commands::Fetch {
+            urls,
+            prompt,
+            max_chars,
+        } => {
             let urls = read_urls(urls);
-            run_fetch(cli, cfg, &client, &urls, prompt.as_deref());
+            let mut effective = cfg.clone();
+            if let Some(limit) = max_chars {
+                effective.max_page_chars = (*limit).clamp(200, 64_000);
+            }
+            run_fetch(cli, &effective, &client, &urls, prompt.as_deref());
         }
         Commands::Bench => run_bench(cfg, &client),
         Commands::Crawl {

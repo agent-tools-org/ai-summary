@@ -25,6 +25,10 @@ pub fn summarize(
     } else {
         content
     };
+    if cli.fast {
+        let budget = cfg.max_page_chars.clamp(1200, 6000);
+        return (llm::extractive_summarize(prompt, content, budget), false);
+    }
     let scope = if cacheable && !cli.no_cache {
         llm::cache_scope(cfg)
     } else {

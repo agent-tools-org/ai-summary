@@ -5,7 +5,7 @@ use super::{output, summary};
 use crate::{
     cache,
     config::Config,
-    fetch::fetch_pages_parallel,
+    fetch::{fetch_pages, FetchOptions},
     search::{search_gemini, search_web, GroundedAnswer},
     stats::record_search,
     types::{FetchedPage, SearchResult},
@@ -23,22 +23,39 @@ pub fn run_search(cli: &Cli, cfg: &Config, client: &Client, query: &str) {
         return super::deep::run(cli, cfg, client, query);
     }
     let started = Instant::now();
-    if !cfg.gemini_api_key.is_empty() && !cli.raw {
+    let has_dedicated_search = !cfg.tavily_api_key.is_empty()
+        || !cfg.exa_api_key.is_empty()
+        || !cfg.brave_api_key.is_empty()
+        || !cfg.searxng_url.is_empty();
+    if !cfg.gemini_api_key.is_empty() && !has_dedicated_search && !cli.raw && !cli.fast {
         match search_gemini(query, &cfg.gemini_api_key, &cfg.gemini_model) {
             Ok(answer) => return emit_grounded(cli, query, answer, started),
             Err(reason) => {
-                eprintln!("[ai-summary] Gemini API failed ({reason}), falling back to DDG...")
+                eprintln!(
+                    "[ai-summary] Gemini API failed ({reason}), falling back to web search..."
+                )
             }
         }
     }
     eprintln!("Searching: {query}");
-    let results = search_web(client, query, 6, &cfg.brave_api_key).unwrap_or_else(|reason| {
+    let results = search_web(client, query, 6, cfg).unwrap_or_else(|reason| {
         eprintln!("No search results found: {reason}");
         std::process::exit(2);
     });
     let urls: Vec<String> = results.iter().map(|result| result.url.clone()).collect();
     let (cf, browser) = super::renderers(cli, cfg);
-    let batch = fetch_pages_parallel(client, cfg, &urls, cfg.max_pages, cf, browser);
+    let batch = fetch_pages(
+        client,
+        cfg,
+        &urls,
+        FetchOptions {
+            max_pages: cfg.max_pages,
+            use_cf: cf,
+            use_browser: browser,
+            focus: Some(query),
+            allow_browser_fallback: !cli.fast,
+        },
+    );
     let pages = &batch.pages;
     if cli.raw {
         return emit_raw(cli, query, &results, &batch);

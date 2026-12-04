@@ -34,7 +34,8 @@ pub struct Choice {
 
 #[derive(Deserialize)]
 pub struct MessageContent {
-    pub content: String,
+    #[serde(default)]
+    pub content: Option<String>,
 }
 
 #[derive(serde::Serialize, Deserialize, Clone)]

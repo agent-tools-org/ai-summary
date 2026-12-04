@@ -4,7 +4,8 @@
 mod browser;
 mod documents;
 pub(crate) mod http;
-mod passage;
+pub(crate) mod markdown;
+pub(crate) mod passage;
 mod section;
 #[cfg(test)]
 mod tests;
@@ -51,41 +52,42 @@ pub fn fetch_page_jina(url: &str, max_chars: usize, key: &str) -> Option<Fetched
     http::jina(url, max_chars, key).ok()
 }
 
-pub fn fetch_pages_parallel(
-    client: &Client,
-    cfg: &Config,
-    urls: &[String],
-    max_pages: usize,
-    use_cf: bool,
-    use_browser: bool,
-) -> FetchBatch {
-    fetch_batch(client, cfg, urls, max_pages, (use_cf, use_browser), None)
+pub struct FetchOptions<'a> {
+    pub max_pages: usize,
+    pub use_cf: bool,
+    pub use_browser: bool,
+    pub focus: Option<&'a str>,
+    pub allow_browser_fallback: bool,
 }
 
-pub(crate) fn fetch_search_evidence(
+pub fn fetch_pages(
     client: &Client,
     cfg: &Config,
     urls: &[String],
-    renderers: (bool, bool),
-    query: &str,
+    options: FetchOptions<'_>,
 ) -> FetchBatch {
-    fetch_batch(client, cfg, urls, urls.len(), renderers, Some(query))
+    fetch_batch(client, cfg, urls, options)
 }
 
 fn fetch_batch(
     client: &Client,
     cfg: &Config,
     urls: &[String],
-    max_pages: usize,
-    (use_cf, use_browser): (bool, bool),
-    focus: Option<&str>,
+    options: FetchOptions<'_>,
 ) -> FetchBatch {
+    let FetchOptions {
+        max_pages,
+        use_cf,
+        use_browser,
+        focus,
+        allow_browser_fallback,
+    } = options;
     if max_pages == 0 {
         return FetchBatch::default();
     }
     let candidates = &urls[..urls.len().min(max_pages.saturating_add(2))];
-    let max_chars = cfg.max_page_chars.min(16_000);
-    let browser_available = !use_cf && browser::has_agent_browser();
+    let max_chars = cfg.max_page_chars.min(64_000);
+    let browser_available = allow_browser_fallback && !use_cf && browser::has_agent_browser();
     let direct = |url: &str| {
         if use_cf {
             http::cloudflare(cfg, url, max_chars)
@@ -129,7 +131,8 @@ fn collect_with_retry(
                 .is_ok_and(|page| page.text.len() >= MIN_BROWSER_TEXT_CHARS)
         })
         .count();
-    let mut remaining = max_pages.saturating_sub(strong).min(WORKERS * 2);
+    let target = max_pages.min(5);
+    let mut remaining = target.saturating_sub(strong).min(WORKERS);
     let results = candidates.iter().zip(results).map(|(url, result)| {
         let weak = result
             .as_ref()

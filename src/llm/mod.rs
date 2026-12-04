@@ -1,5 +1,5 @@
 //! Select summary backends and return completed, provider-attributed results.
-//! HTTP and subprocess adapters return data without writing to stdout.
+//! HTTP, Gemini, subprocess, and extractive adapters return data without writing to stdout.
 
 mod clean;
 mod http;
@@ -17,15 +17,26 @@ use std::{
 const BACKEND_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub(crate) const OPENROUTER_API_URL: &str = "https://openrouter.ai/api";
-const OPENCODE_MODEL: &str = "opencode/nemotron-3-ultra-free";
+const OPENAI_API_URL: &str = "https://api.openai.com";
+const OPENAI_DEFAULT_MODEL: &str = "gpt-4o-mini";
+const GROQ_API_URL: &str = "https://api.groq.com/openai";
+const GROQ_DEFAULT_MODEL: &str = "llama-3.3-70b-versatile";
+const DEEPSEEK_API_URL: &str = "https://api.deepseek.com";
+const DEEPSEEK_DEFAULT_MODEL: &str = "deepseek-chat";
+const NVIDIA_API_URL: &str = "https://integrate.api.nvidia.com/v1";
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
     Http,
     OpenRouter,
-    Opencode,
     Gemini,
+    OpenAi,
+    Groq,
+    DeepSeek,
+    Nvidia,
+    Opencode,
+    Extractive,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -70,6 +81,16 @@ pub(crate) fn has_opencode() -> bool {
     *DETECTED.get_or_init(opencode::has_opencode)
 }
 
+pub fn extractive_summarize(prompt: &str, content: &str, max_chars: usize) -> Summary {
+    let text = crate::fetch::passage::extractive_summary(prompt, content, max_chars);
+    Summary {
+        text,
+        usage: None,
+        provider: Provider::Extractive,
+        model: "extractive-bm25".into(),
+    }
+}
+
 pub fn llm_summarize(
     cfg: &Config,
     prompt: &str,
@@ -88,7 +109,7 @@ pub fn llm_summarize(
             failures.push("overall summary deadline exceeded".into());
             break;
         };
-        let cap = if matches!(backend, Backend::Opencode) {
+        let cap = if matches!(backend, Backend::Opencode(_)) {
             Duration::from_secs(cfg.opencode_timeout_secs.clamp(1, 600))
         } else {
             BACKEND_TIMEOUT
@@ -117,7 +138,8 @@ pub fn llm_summarize(
 
 enum Backend<'a> {
     Http(Provider, &'a str, &'a str, &'a str),
-    Opencode,
+    Gemini(&'a str, &'a str),
+    Opencode(&'a str),
 }
 
 impl<'a> Backend<'a> {
@@ -132,8 +154,43 @@ impl<'a> Backend<'a> {
                     &cfg.openrouter_model,
                 ));
             }
+            if !cfg.gemini_api_key.is_empty() {
+                plan.push(Self::Gemini(&cfg.gemini_api_key, &cfg.gemini_model));
+            }
+            if !cfg.openai_api_key.is_empty() {
+                plan.push(Self::Http(
+                    Provider::OpenAi,
+                    OPENAI_API_URL,
+                    &cfg.openai_api_key,
+                    OPENAI_DEFAULT_MODEL,
+                ));
+            }
+            if !cfg.groq_api_key.is_empty() {
+                plan.push(Self::Http(
+                    Provider::Groq,
+                    GROQ_API_URL,
+                    &cfg.groq_api_key,
+                    GROQ_DEFAULT_MODEL,
+                ));
+            }
+            if !cfg.deepseek_api_key.is_empty() {
+                plan.push(Self::Http(
+                    Provider::DeepSeek,
+                    DEEPSEEK_API_URL,
+                    &cfg.deepseek_api_key,
+                    DEEPSEEK_DEFAULT_MODEL,
+                ));
+            }
+            if !cfg.nvidia_api_key.is_empty() {
+                plan.push(Self::Http(
+                    Provider::Nvidia,
+                    NVIDIA_API_URL,
+                    &cfg.nvidia_api_key,
+                    &cfg.nvidia_model,
+                ));
+            }
             if has_opencode() {
-                plan.push(Self::Opencode);
+                plan.push(Self::Opencode(&cfg.opencode_model));
             }
         }
         plan.push(Self::Http(
@@ -148,8 +205,13 @@ impl<'a> Backend<'a> {
     fn label(&self) -> &str {
         match self {
             Self::Http(Provider::OpenRouter, ..) => "OpenRouter",
+            Self::Http(Provider::OpenAi, ..) => "OpenAI",
+            Self::Http(Provider::Groq, ..) => "Groq",
+            Self::Http(Provider::DeepSeek, ..) => "DeepSeek",
+            Self::Http(Provider::Nvidia, ..) => "NVIDIA NIM",
             Self::Http(..) => "configured HTTP backend",
-            Self::Opencode => "opencode",
+            Self::Gemini(..) => "Gemini",
+            Self::Opencode(_) => "opencode",
         }
     }
 
@@ -177,9 +239,10 @@ impl<'a> Backend<'a> {
                     timeout,
                 },
             ),
-            Self::Opencode => {
-                opencode::summarize_opencode(OPENCODE_MODEL, prompt, content, timeout)
+            Self::Gemini(key, model) => {
+                crate::search::summarize_general(key, model, prompt, content, max_tokens, timeout)
             }
+            Self::Opencode(model) => opencode::summarize_opencode(model, prompt, content, timeout),
         }
     }
 }
@@ -193,6 +256,10 @@ pub fn cache_scope(cfg: &Config) -> Option<(Provider, String)> {
             *provider,
             serde_json::json!([provider, url, model, max_tokens]).to_string(),
         )),
-        Backend::Opencode => Some((Provider::Opencode, OPENCODE_MODEL.into())),
+        Backend::Gemini(_, model) => Some((
+            Provider::Gemini,
+            serde_json::json!(["gemini", model, max_tokens]).to_string(),
+        )),
+        Backend::Opencode(model) => Some((Provider::Opencode, (*model).into())),
     }
 }

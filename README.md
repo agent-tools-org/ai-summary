@@ -22,9 +22,11 @@ Instead of sending raw 50K+ page content to Claude, ai-summary returns a focused
 
 ## Features
 
-- **Search + Summarize** — Gemini (Google Search grounding), DuckDuckGo, or Brave Search
-- **Deep Search** — Run multiple lookups, extract relevant passages, and cite fetched pages by number
-- **Fetch + Summarize** — Fetch any URL, extract content via [defuddle](https://github.com/kepano/defuddle) (markdown, site-specific extractors) or readability fallback, summarize with LLM
+- **Search + Summarize** — Gemini (Google Search grounding), Tavily, Exa, Brave Search, self-hosted SearXNG, or DuckDuckGo fallback
+- **Deep Search** — Run multiple lookups (API-first to avoid DDG CAPTCHAs), extract relevant passages, and cite fetched pages by number
+- **Fetch + Summarize (Markdown-first)** — Negotiates Cloudflare `Accept: text/markdown` natively, supports JSON/XML/RSS, extracts HTML via [defuddle](https://github.com/kepano/defuddle) or built-in structured Markdown fallback (preserving headings & fenced code blocks)
+- **Fast Extractive Mode (`--fast` / `--extract`)** — Sub-second, zero-LLM BM25 structural passage selection (English + CJK + short tech terms) that preserves exact code/API identifiers with zero API cost
+- **Bare URL Auto-Routing** — `ai-summary https://... -p "question"` automatically fetches instead of searching
 - **PDF & DOCX Support** — Fetch and summarize PDF papers and Word documents directly
 - **Stdin Summarize** — Pipe any text through for compression
 - **Fast Compress** — No-LLM text extraction for instant compression
@@ -37,7 +39,7 @@ Instead of sending raw 50K+ page content to Claude, ai-summary returns a focused
 - **Summary Cache** — 1-hour TTL, SHA256-keyed, browser-style caching with `--no-cache` bypass
 - **Structured Metadata** — `--metadata` flag adds source URLs, timestamps, cache status, and model info to JSON output
 - **Rich Statistics** — Time-period breakdown, ROI tracking, per-mode analysis
-- **Multiple LLM Backends** — opencode (free), oMLX (local), OpenAI, Groq, DeepSeek, or any OpenAI-compatible API
+- **Multiple LLM Backends** — OpenRouter, Gemini (`GEMINI_API_KEY`), OpenAI, Groq, DeepSeek, opencode (free), oMLX / Ollama / LM Studio (local), or any OpenAI-compatible API
 
 ## Installation
 
@@ -145,16 +147,19 @@ A fetch or crawl accepts at most 128 pages. Summary context is limited to 256 Ki
 ### One-command setup
 
 ```bash
-ai-summary init                # Install prompt injection + PreToolUse hook
-ai-summary init --with-repomix # Also install repomix (for repo command)
-ai-summary init --uninstall    # Remove everything
+ai-summary init                   # Prompt injection + Bash wrap + non-blocking PostToolUse guidance (recommended)
+ai-summary init --fast-intercept  # Also intercept WebFetch inline with zero-LLM `ai-summary --fast`
+ai-summary init --with-repomix    # Also install repomix (for repo command)
+ai-summary init --uninstall       # Remove everything
 ```
 
 This installs three things:
 
-1. **Prompt injection** into `~/.claude/CLAUDE.md` — Claude and all subagents use `ai-summary` instead of built-in WebSearch/WebFetch
-2. **Bash hook** — rewrites simple test commands to run through `ai-summary wrap` under Claude Code’s normal permission checks
-3. **WebFetch/WebSearch hooks** — on first use per session, denies and reminds Claude to use `ai-summary`; subsequent calls pass through silently
+1. **Prompt injection** into `~/.claude/CLAUDE.md` — guides Claude and subagents to use `ai-summary` (and `--fast` for zero-LLM focused extraction)
+2. **Bash PreToolUse hook** — rewrites simple test commands to run through `ai-summary wrap` under Claude Code’s normal permission checks (zero extra turns)
+3. **WebFetch/WebSearch hooks**:
+   - **Default (`ai-summary init`)**: non-blocking `PostToolUse` `additionalContext` guidance (fires at most once per session, never blocks or adds an extra prompt-cache turn)
+   - **Opt-in (`ai-summary init --fast-intercept`)**: `PreToolUse` on `WebFetch` runs zero-LLM `ai-summary --fast` directly and returns the extracted Markdown inline (falls through silently to native `WebFetch` on any error or sparse page)
 
 ```
 Without hook:                          With hook:

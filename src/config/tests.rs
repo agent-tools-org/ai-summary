@@ -66,7 +66,7 @@ fn default_config_when_no_file_exists() {
         assert_eq!(cfg.model, baseline.model);
         assert_eq!(cfg.max_pages, baseline.max_pages);
         assert_eq!(cfg.max_page_chars, baseline.max_page_chars);
-        assert_eq!(cfg.gemini_model, "gemini-2.5-flash");
+        assert_eq!(cfg.gemini_model, "gemini-3.5-flash-lite");
         assert_eq!(cfg.openrouter_model, "xiaomi/mimo-v2.5");
     });
 }
@@ -138,16 +138,21 @@ jina_api_key = ""
 
         let _guards = [
             EnvGuard::set("BRAVE_API_KEY", "env-brave"),
+            EnvGuard::set("TAVILY_API_KEY", "env-tavily"),
+            EnvGuard::set("EXA_API_KEY", "env-exa"),
+            EnvGuard::set("SEARXNG_URL", "http://127.0.0.1:8888"),
             EnvGuard::set("GEMINI_API_KEY", "env-gemini"),
             EnvGuard::set("CF_ACCOUNT_ID", "env-cf-id"),
             EnvGuard::set("CF_API_TOKEN", "env-cf-token"),
             EnvGuard::set("JINA_API_KEY", "env-jina"),
+            EnvGuard::set("OPENAI_API_KEY", "env-openai"),
         ];
 
         let cli = Cli {
             command: Commands::Stats,
             deep: true,
             raw: false,
+            fast: false,
             cf: false,
             browser: false,
             api_url: Some("https://cli.url".to_string()),
@@ -165,9 +170,13 @@ jina_api_key = ""
         assert_eq!(cfg.max_page_chars, 1111);
         assert_eq!(cfg.max_summary_tokens, 888);
         assert_eq!(cfg.brave_api_key, "env-brave");
+        assert_eq!(cfg.tavily_api_key, "env-tavily");
+        assert_eq!(cfg.exa_api_key, "env-exa");
+        assert_eq!(cfg.searxng_url, "http://127.0.0.1:8888");
         assert_eq!(cfg.gemini_api_key, "env-gemini");
         assert_eq!(cfg.cf_account_id, "env-cf-id");
         assert_eq!(cfg.cf_api_token, "env-cf-token");
         assert_eq!(cfg.jina_api_key, "env-jina");
+        assert_eq!(cfg.openai_api_key, "env-openai");
     });
 }

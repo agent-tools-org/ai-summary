@@ -13,17 +13,21 @@ use std::{
     time::Duration,
 };
 
-pub fn run_init(uninstall: bool, with_repomix: bool) {
-    configure(uninstall).unwrap_or_else(|error| fail(1, &error));
+pub fn run_init(uninstall: bool, with_repomix: bool, fast_intercept: bool) {
+    configure(uninstall, fast_intercept).unwrap_or_else(|error| fail(1, &error));
     if uninstall {
         println!("Claude Code integration uninstalled.");
+    } else if fast_intercept {
+        println!("Claude Code integration installed (mode: WebFetch --fast inline intercept + Bash wrap + non-blocking WebSearch guidance).");
+        check_repomix(with_repomix);
     } else {
-        println!("Claude Code integration installed.");
+        println!("Claude Code integration installed (mode: non-blocking PostToolUse guidance + Bash wrap).");
+        println!("Tip: use `ai-summary init --fast-intercept` to serve WebFetch directly via zero-LLM `ai-summary --fast`.");
         check_repomix(with_repomix);
     }
 }
 
-fn configure(uninstall: bool) -> Result<(), String> {
+fn configure(uninstall: bool, fast_intercept: bool) -> Result<(), String> {
     let home = env::var_os("HOME")
         .or_else(|| env::var_os("USERPROFILE"))
         .ok_or("HOME or USERPROFILE must be set")?;
@@ -37,10 +41,11 @@ fn configure(uninstall: bool) -> Result<(), String> {
     let instructions = hooks::path_for_update(root.join("CLAUDE.md"))?;
     let hook_dir = root.join("hooks");
     let planned_instructions = prompt::plan(&instructions, uninstall)?;
-    let planned_settings = hooks::plan(&settings, &hook_dir, uninstall)?;
+    let planned_settings = hooks::plan(&settings, &hook_dir, uninstall, fast_intercept)?;
+    let active = hooks::active_scripts(fast_intercept);
     if !uninstall {
-        for (name, script, _) in hooks::SCRIPTS {
-            write(&hook_dir.join(name), script.as_bytes(), 0o700)?;
+        for spec in &active {
+            write(&hook_dir.join(spec.name), spec.script.as_bytes(), 0o700)?;
         }
     }
     if let Some(bytes) = planned_settings {
@@ -49,8 +54,8 @@ fn configure(uninstall: bool) -> Result<(), String> {
     if let Some(text) = planned_instructions {
         write(&instructions, text.as_bytes(), 0o600)?;
     }
-    if uninstall {
-        for (name, _, _) in hooks::SCRIPTS {
+    for name in hooks::ALL_OWNED_NAMES {
+        if uninstall || !active.iter().any(|spec| spec.name == name) {
             match fs::remove_file(hook_dir.join(name)) {
                 Ok(()) => {}
                 Err(error) if error.kind() == ErrorKind::NotFound => {}

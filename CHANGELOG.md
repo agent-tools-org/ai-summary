@@ -1,5 +1,25 @@
 # Changelog
 
+## v3.2.0 (2026-12-04)
+
+Major usability, latency, and reliability overhaul informed by 2025–2026 agentic web retrieval and context-compression research.
+
+### Added
+- **Native Markdown negotiation**: direct HTTP fetches send `Accept: text/markdown` to unlock Cloudflare Markdown for Agents (and Mintlify/Anthropic/Stripe native Markdown) with `extractor: "markdown"`, plus support for JSON, XML, RSS/Atom, and YAML/TOML responses.
+- **Built-in structured HTML-to-Markdown fallback**: when `defuddle` is unavailable, strips navigation/footer/script noise while preserving headings, lists, tables, and fenced code blocks instead of flattening HTML into a single line.
+- **Zero-LLM fast extractive mode (`--fast` / `--extract`)**: sub-second BM25 structural passage selection supporting English, CJK bigrams, and 2-char technical terms (`api`, `tls`, `jwt`, `sql`, `mcp`) with exact code preservation and balanced code fences.
+- **Agentic search providers**: added Tavily (`TAVILY_API_KEY`), Exa (`EXA_API_KEY`), and self-hosted SearXNG (`SEARXNG_URL`), prioritized ahead of DuckDuckGo HTML scraping.
+- **Bare URL auto-routing**: `ai-summary https://...` automatically routes to `fetch` instead of searching for the URL string; added `--max-chars` to `fetch`.
+- **Expanded LLM routing**: wired `GEMINI_API_KEY` into `llm_summarize()`, added auto-detection for `OPENAI_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, and `NVIDIA_API_KEY` (NVIDIA NIM), and made `opencode_model` and `nvidia_model` configurable via `setup`.
+- **Non-blocking Claude Code hooks**: `ai-summary init` now installs non-blocking `PostToolUse` `additionalContext` guidance (zero extra prompt-cache turns) and migrates legacy blocking web hooks cleanly; added opt-in `ai-summary init --fast-intercept` for zero-LLM inline `WebFetch` extraction with silent fallback.
+
+### Fixed
+- Updated retired default model IDs: Gemini `gemini-2.5-flash` → `gemini-3.5-flash-lite` and OpenCode `opencode/nemotron-3-ultra-free` → `opencode/nemotron-3.5-lightning-free`.
+- Fixed HTTP 400 errors on strict OpenAI-compatible APIs by only sending `chat_template_kwargs` to loopback/local and NVIDIA NIM endpoints, and tolerated `content: null` in reasoning model JSON responses.
+- Wired `fetch -p "<prompt>"` and standard `search` into query-focused passage extraction and enabled multi-URL fetch caching.
+- Eliminated `--deep` DuckDuckGo CAPTCHA storms by routing multi-angle lookups through configured search APIs (or serializing with immediate human-verification short-circuit on DDG-only), and skipped redundant `agent-browser` retries once enough pages succeed (or under `--fast`).
+- Upgraded `doctor` and `setup` with full provider coverage, local Ollama/LM Studio port detection, and actionable remediation hints.
+
 ## v3.1.0
 
 - Add deep search with multiple lookups, up to ten retrieved pages, numbered citations, and a raw evidence report.

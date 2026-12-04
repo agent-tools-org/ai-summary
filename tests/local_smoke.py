@@ -200,10 +200,13 @@ def check_hooks(cli: LocalCli) -> None:
     assert update["updatedInput"] == {"command": "ai-summary wrap cargo test", "timeout": 1000}
     assert not invoke("prebash", {"tool_input": {"command": "cargo testing"}})
     payload = {"tool_input": {"query": "fixture"}, "session_id": "session-a"}
-    assert json.loads(invoke("prewebsearch", payload))["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert not invoke("prewebsearch", payload)
+    guidance = json.loads(invoke("postwebsearch", payload))["hookSpecificOutput"]
+    assert guidance["hookEventName"] == "PostToolUse"
+    assert "permissionDecision" not in guidance
+    assert "ai-summary" in guidance["additionalContext"]
+    assert not invoke("postwebsearch", payload)
     payload["session_id"] = "session-b"
-    assert invoke("prewebsearch", payload)
+    assert invoke("postwebsearch", payload)
     assert cli.run("init", "--uninstall").returncode == 0
 
 

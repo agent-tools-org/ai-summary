@@ -5,7 +5,7 @@ mod commands;
 #[cfg(test)]
 mod tests;
 
-pub use commands::{print_config, run_setup};
+pub use commands::{print_config, run_setup, SetupOptions};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use std::{fs, io::ErrorKind, path::PathBuf};
@@ -27,7 +27,11 @@ pub struct Config {
     pub max_summary_tokens: u32,
     pub summary_timeout_secs: u64,
     pub opencode_timeout_secs: u64,
+    pub opencode_model: String,
     pub brave_api_key: String,
+    pub tavily_api_key: String,
+    pub exa_api_key: String,
+    pub searxng_url: String,
     pub gemini_api_key: String,
     pub gemini_model: String,
     pub cf_account_id: String,
@@ -35,6 +39,15 @@ pub struct Config {
     pub jina_api_key: String,
     pub openrouter_api_key: String,
     pub openrouter_model: String,
+    pub nvidia_model: String,
+    #[serde(skip)]
+    pub openai_api_key: String,
+    #[serde(skip)]
+    pub groq_api_key: String,
+    #[serde(skip)]
+    pub deepseek_api_key: String,
+    #[serde(skip)]
+    pub nvidia_api_key: String,
 }
 
 fn default_openrouter_model() -> String {
@@ -42,7 +55,15 @@ fn default_openrouter_model() -> String {
 }
 
 fn default_gemini_model() -> String {
-    "gemini-2.5-flash".to_string()
+    "gemini-3.5-flash-lite".to_string()
+}
+
+fn default_opencode_model() -> String {
+    "opencode/nemotron-3.5-lightning-free".to_string()
+}
+
+fn default_nvidia_model() -> String {
+    "nvidia/nemotron-3.5-lightning-30b-a3b".to_string()
 }
 
 impl Default for Config {
@@ -57,7 +78,11 @@ impl Default for Config {
             max_summary_tokens: 1024,
             summary_timeout_secs: 60,
             opencode_timeout_secs: 25,
+            opencode_model: default_opencode_model(),
             brave_api_key: String::new(),
+            tavily_api_key: String::new(),
+            exa_api_key: String::new(),
+            searxng_url: String::new(),
             gemini_api_key: String::new(),
             gemini_model: default_gemini_model(),
             cf_account_id: String::new(),
@@ -65,6 +90,11 @@ impl Default for Config {
             jina_api_key: String::new(),
             openrouter_api_key: String::new(),
             openrouter_model: default_openrouter_model(),
+            nvidia_model: default_nvidia_model(),
+            openai_api_key: String::new(),
+            groq_api_key: String::new(),
+            deepseek_api_key: String::new(),
+            nvidia_api_key: String::new(),
         }
     }
 }
@@ -105,11 +135,18 @@ pub fn resolve_config(cli: &Cli) -> Result<Config, String> {
     }
     for (field, variable) in [
         (&mut cfg.brave_api_key, "BRAVE_API_KEY"),
+        (&mut cfg.tavily_api_key, "TAVILY_API_KEY"),
+        (&mut cfg.exa_api_key, "EXA_API_KEY"),
+        (&mut cfg.searxng_url, "SEARXNG_URL"),
         (&mut cfg.gemini_api_key, "GEMINI_API_KEY"),
         (&mut cfg.cf_account_id, "CF_ACCOUNT_ID"),
         (&mut cfg.cf_api_token, "CF_API_TOKEN"),
         (&mut cfg.jina_api_key, "JINA_API_KEY"),
         (&mut cfg.openrouter_api_key, "OPENROUTER_API_KEY"),
+        (&mut cfg.openai_api_key, "OPENAI_API_KEY"),
+        (&mut cfg.groq_api_key, "GROQ_API_KEY"),
+        (&mut cfg.deepseek_api_key, "DEEPSEEK_API_KEY"),
+        (&mut cfg.nvidia_api_key, "NVIDIA_API_KEY"),
     ] {
         if field.is_empty() {
             *field = std::env::var(variable).unwrap_or_default();

@@ -46,6 +46,33 @@ pub fn search_gemini(query: &str, key: &str, model: &str) -> Result<GroundedAnsw
     )
 }
 
+pub fn summarize_general(
+    key: &str,
+    model: &str,
+    prompt: &str,
+    content: &str,
+    max_tokens: u32,
+    timeout: Duration,
+) -> Result<Summary, String> {
+    let user = if prompt.is_empty() {
+        format!("Summarize the following content:\n\n---\n\n{content}")
+    } else {
+        format!("Question: {prompt}\n\nContent:\n\n---\n\n{content}\n\n---\n\nProvide a concise summary.")
+    };
+    let mut body = json!({
+        "systemInstruction": {"parts": [{"text": "You are a research assistant. Summarize the provided content concisely and accurately. Answer the user's question directly if one is provided. Include specific facts, numbers, and code examples if relevant. Cite source numbers [1], [2] when multiple sources are given. Use bullet points for clarity. Keep under 500 words. Respond in the same language as the query. Output ONLY the final summary, no preamble."}]},
+        "contents": [{"parts": [{"text": user}]}],
+        "generationConfig": {"maxOutputTokens": max_tokens.max(1024), "temperature": 0.3}
+    });
+    if matches!(model, "gemini-2.5-flash" | "gemini-2.5-flash-lite") {
+        body["generationConfig"]["thinkingConfig"] = json!({"thinkingBudget": 0});
+    }
+    let data = generate(key, model, &body, timeout)?;
+    let text = answer_text(&data["candidates"][0])?;
+    let resolved = data["modelVersion"].as_str().unwrap_or(model);
+    Summary::new(&text, usage(&data), Provider::Gemini, resolved)
+}
+
 pub fn summarize_evidence(
     key: &str,
     model: &str,

@@ -6,7 +6,7 @@ mod report;
 use super::summary;
 use crate::{
     config::Config,
-    fetch::fetch_search_evidence,
+    fetch::{fetch_pages, FetchOptions},
     llm::{llm_summarize, Summary},
     search::{deep::discover, summarize_evidence},
     Cli,
@@ -34,10 +34,45 @@ pub(super) fn run(cli: &Cli, cfg: &Config, client: &Client, query: &str) {
         .iter()
         .map(|source| source.result.url.clone())
         .collect();
-    let batch = fetch_search_evidence(client, cfg, &urls, renderers, query);
+    let batch = fetch_pages(
+        client,
+        cfg,
+        &urls,
+        FetchOptions {
+            max_pages: urls.len(),
+            use_cf: renderers.0,
+            use_browser: renderers.1,
+            focus: Some(query),
+            allow_browser_fallback: !cli.fast,
+        },
+    );
     let sources = evidence(&discovery, &batch, cli.raw);
-    let answer = (!cli.raw && !batch.pages.is_empty())
-        .then(|| synthesize_and_record(cfg, query, &sources, batch.pages.len(), started));
+    let answer = (!cli.raw && !batch.pages.is_empty()).then(|| {
+        if cli.fast {
+            let extracted = crate::llm::extractive_summarize(
+                query,
+                &context(&sources),
+                cfg.max_page_chars.clamp(2000, 8000),
+            );
+            let raw_bytes = sources
+                .iter()
+                .filter_map(|source| source.page)
+                .map(|page| page.text.len() as u64)
+                .sum();
+            summary::record(
+                &extracted,
+                query,
+                MODE,
+                batch.pages.len() as u32,
+                raw_bytes,
+                started,
+                false,
+            );
+            Ok(extracted)
+        } else {
+            synthesize_and_record(cfg, query, &sources, batch.pages.len(), started)
+        }
+    });
     let (answer, error) = match answer {
         Some(Ok(answer)) => (Some(answer), None),
         Some(Err(error)) => (None, Some(error)),
